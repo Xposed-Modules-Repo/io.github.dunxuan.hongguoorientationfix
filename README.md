@@ -3,37 +3,39 @@
 让**红果免费短剧**（`com.phoenix.read`）横屏播放时随设备方向**自由左右翻转**——
 即使系统"自动旋转"处于锁定状态也能翻。
 
-**Scope**: `com.phoenix.read` ｜ **API**: libxposed 101 / 102（实测 LSPosed 2.2.1 / API 102）
-**版本**：1.0.0（versionCode 1）｜ **诊断日志 tag**：`HongguoFlip`
+**Scope**: `com.phoenix.read` ｜ **API**: libxposed 101 / 102（实测 LSPosed 2.2.1 / 2.2.2，API 102）
+**版本**：2.0.0（versionCode 12）｜ **诊断日志 tag**：`HongguoFlip`
 
 ## 问题
 
-横屏看剧时画面永远停在进入时的方向，转动设备毫无反应。真机系统日志定位的根因：
+横屏看剧时画面永远停在进入时的方向，转动设备毫无反应。
 
-```
-WindowManager: request=SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-               sensor=ROTATION_0,true  user=ROTATION_0,USER_ROTATION_LOCKED
-```
+真机三组对照实验（Redmi Note 12 Turbo / Android 15，`USER_ROTATION_LOCKED`，自动旋转关闭）：
 
-系统"自动旋转"锁定（`USER_ROTATION_LOCKED`）时，Android 对**所有传感器类方向模式**
-（`SENSOR_LANDSCAPE`、`USER_LANDSCAPE`、Manifest 的 `userLandscape` 等）一律不启用
-旋转传感器监听，方向永远保持进入时的方向。原版 App 的声明与"改写为 sensorLandscape"
-的方案在此状态下全部无效。
+| 方向值 | 锁定态能否左右翻 |
+|---|---|
+| `11` USER_LANDSCAPE（红果 manifest 原值） | ❌ 不转 |
+| `6` SENSOR_LANDSCAPE | ✅ 能转 |
+| `0` / `8` 固定方向 | ✅ 能转 |
 
-突破点：**固定方向请求（`LANDSCAPE` / `REVERSE_LANDSCAPE`）不受旋转锁限制**，
-系统会忠实执行。
+**根因**：红果横屏页 `ShortSeriesLandActivity` 声明 `android:screenOrientation="userLandscape"`（`11`）。
+`USER_*` 家族在旋转锁定时被系统按 `userRotation` 锁死、不启用传感器；
+而 `SENSOR_LANDSCAPE(6)` **不受此限制**，系统会正常响应。
+
+抖音 `LandscapeFeedActivity` 的 manifest 正是 `sensorLandscape(6)`，所以它在锁定态下能正常左右翻。
 
 ## 修复（零副作用，不改任何系统设置）
 
-1. 在短剧横屏页 `ShortSeriesLandActivity` 注册模块自持的 `OrientationEventListener`
-   （与系统旋转锁无关）：设备顶部朝**左** → 下发 `LANDSCAPE(0)`，
-   顶部朝**右** → 下发 `REVERSE_LANDSCAPE(8)`；
-2. hook `Activity.setRequestedOrientation` 与播放器 SDK 漏斗
-   `FullScreenOperator.requestOrientation`：横屏页之外的固定横屏请求改写为
-   `SENSOR_LANDSCAPE(6)`；
-3. 全量诊断日志：每次方向请求的参数、宿主、调用栈与 SDK 决策值全程可查。
+模块只做两件事：
 
-方向监听仅存在于红果横屏页内，退出即注销；不影响其他 App 与系统设置。
+1. `ShortSeriesLandActivity.onCreate` 下发一次 `SENSOR_LANDSCAPE(6)`
+   （manifest 的 `11` 由框架直接套用，不经过 `setRequestedOrientation`，hook 拦不到，必须显式覆盖）；
+2. hook `Activity.setRequestedOrientation`：横屏页的 `0`/`8`/`11` 一律归一到 `6`
+   （防止播放器 SDK 把方向钉死在某一侧），其它页面的固定横屏 `0`/`8` 也改写成 `6`。
+
+旋转判定与执行**全部交给系统** —— 与抖音同一条路径，因此旋转动画与手感一致，且没有 App 层注入带来的额外延迟。
+
+不注册传感器、不写任何系统设置、不影响其他 App。
 
 ## 使用
 
@@ -49,18 +51,36 @@ WindowManager: request=SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 adb logcat -s HongguoFlip
 ```
 
-预期看到 `land onCreate -> SENSOR_LANDSCAPE(6) + attach listener` 与
-`listener: device top-left/top-right -> LANDSCAPE(0)/REVERSE_LANDSCAPE(8)`。
+预期看到：
 
-- 不需要打开系统"自动旋转"（模块意义所在）；打开自动旋转时红果自身声明即可翻转。
-- 日志完全空白 → 模块未加载：检查 LSPosed 版本（≥API 101）、模块启用、作用域、强停应用。
+```
+land hook OK: onCreate
+land onCreate: 11 -> SENSOR_LANDSCAPE(6) @ ShortSeriesLandActivity
+setRequestedOrientation(0) @...ShortSeriesLandActivity [land] -> SENSOR_LANDSCAPE(6)
+```
+
+排障：
+
+- 日志完全空白 → 模块未加载：检查 LSPosed 版本（≥API 101）、模块启用、作用域、强停应用
+- 有 `land hook OK` 但无 `land onCreate` → 未进入横屏页（确认点了全屏按钮）
+
+## 已知限制
+
+翻转瞬间画面会顿一下（约 200~300ms），这是系统 180° 显示旋转动画（SurfaceFlinger 层）。
+"模块注入固定方向"与"纯系统旋转"两条路径实测卡顿一致，与本模块实现无关，抖音同样存在。
 
 ## 构建与源码
 
 源码仓库（基于 [libxposed/example](https://github.com/libxposed/example) 模板）：
 https://github.com/dunxuan/io.github.dunxuan.hongguoorientationfix
 
-Release tag 格式：`versionCode-versionName`（当前 `1-1.0.0`）。
+```powershell
+cd module-project
+./gradlew assembleRelease
+# 产物：app/build/outputs/apk/release/app-release.apk
+```
+
+Release tag 格式：`versionCode-versionName`（当前 `12-2.0.0`）。
 
 ## License
 
