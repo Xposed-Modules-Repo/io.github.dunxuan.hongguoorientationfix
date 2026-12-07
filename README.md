@@ -64,6 +64,19 @@ setRequestedOrientation(0) @...ShortSeriesLandActivity [land] -> SENSOR_LANDSCAP
 - 日志完全空白 → 模块未加载：检查 LSPosed 版本（≥API 101）、模块启用、作用域、强停应用
 - 有 `land hook OK` 但无 `land onCreate` → 未进入横屏页（确认点了全屏按钮）
 
+## 机型兼容性
+
+`6` 在锁定态可转这一结论**只在一台机器上验证**：
+
+| 机型 | 系统 | 结果 |
+|---|---|---|
+| Redmi Note 12 Turbo `23049RAD8C` | MIUI/HyperOS `AQ3A.250226.002`（Android 15） | ✅ 能翻 |
+
+AOSP 语义上 `SENSOR_LANDSCAPE` 属于 sensor 家族，理应不受 `USER_ROTATION_LOCKED` 限制；
+但各家 ROM 的 `WindowManager` / `DisplayRotation` 实现存在差异，不排除部分机型仍不翻。
+
+**若你的机型不翻**，请附机型、系统版本、`adb logcat -s HongguoFlip` 输出开 issue。
+
 ## 已知限制
 
 翻转瞬间画面会顿一下（约 200~300ms），这是系统 180° 显示旋转动画（SurfaceFlinger 层）。
